@@ -489,7 +489,43 @@ marimo 開發者因為需要持久的雙向連線,把終端機設計成 WebSocke
 
 這個 SSRF 只發一次普通 GET、不能加標頭、拿到回應就斷線、不能送後續 frame → 握手做不完。**需要一條能直接連到 8888 的路。**
 
-判斷端點協定:原始碼裝飾器(`@router.get` / `@router.post` / `@router.websocket`)、路徑帶 `/ws`、瀏覽器 DevTools → Network → 篩選 WS。
+### 觀念:怎麼知道一個網址是 WebSocket 端點
+
+每個 WebSocket 連線的第一步都是一個 HTTP 請求,之後才升級。所以它有網址、走同一個 443、經過同一個 nginx,從外面看跟一般頁面沒有差別。判斷的線索:
+
+**1. 路徑名稱**
+
+`/ws`、`/terminal/ws`、`/socket`、`/socket.io`、`/cable`、`/hub` 慣例上是 WebSocket。只是提示,不是證據。
+
+**2. advisory 的描述**
+
+advisory 的標題、內容寫「WebSocket endpoint」,PoC `import websocket`、URL 用 `ws://` / `wss://`。
+
+**3. 原始碼裡的路由類型**
+
+在 repo 搜尋端點路徑,看它怎麼註冊:
+
+| 寫法 | 代表 |
+|---|---|
+| `@router.get(...)`、`@router.post(...)` | HTTP |
+| `@router.websocket(...)`、`WebSocketRoute(...)`、handler 參數型別是 `WebSocket` | WebSocket |
+
+handler 裡出現 `websocket.accept()`、`receive_text()`、`send_text()` 就能確定。
+
+**4. 前端 JavaScript**
+
+瀏覽器要用這個功能,前端一定有 `new WebSocket("wss://...")`:
+
+- DevTools → Network → 篩選 `WS`:操作該功能時會出現請求,Status `101`,點進去的 Messages 分頁列出每個 frame。
+- DevTools → Sources,`Ctrl+Shift+F` 全域搜尋 `WebSocket` 或端點路徑。登入頁載入的 JS bundle 常常就有這些字串。
+
+**5. 回應不對勁**
+
+用瀏覽器網址列、curl、SSRF 這類普通 GET 去要 WebSocket 端點,拿不到頁面,回來的是錯誤或奇怪的回應,而不是 HTML 或 JSON。打一個端點得到的既不是頁面也不是 JSON,就該想到它可能需要另一種協定。
+
+**看不到的功能就本地重現**
+
+功能在登入後面、自己看不到時,在自己的機器裝同一個版本(例如 `pip install marimo==0.20.4`、`marimo edit`),打開那個功能,用 DevTools 觀察它的請求。研究漏洞時常用這個做法。
 
 ### 觀念:虛擬主機(vhost)與 Host 標頭
 
